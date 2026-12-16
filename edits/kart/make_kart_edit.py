@@ -72,7 +72,12 @@ def F(size):
     return _fc[size]
 
 
+SHOW_TEXT = False  # Wunsch: keine Texte, nur der Edit
+
+
 def text(d, xy, s, size, fill, stroke=None, anchor="mm"):
+    if not SHOW_TEXT:
+        return
     d.text(xy, s, font=F(size), fill=fill, anchor=anchor,
            stroke_width=int(stroke if stroke is not None else max(4, size // 14)), stroke_fill=(0, 0, 0))
 
@@ -305,7 +310,7 @@ def render_frame(srcs, fi):
         text(d, (W / 2, top_y + 80), "MEIN KOLLEGE", 110 * sc, YEL)
     if opt.get("rewind"):
         cx, cy = W / 2 - 60, H / 2
-        for k2 in range(2):
+        for k2 in range(2 if SHOW_TEXT else 0):
             x = cx + k2 * 90
             d.polygon([(x + 70, cy - 60), (x + 70, cy + 60), (x - 20, cy)], fill=WH)
         text(d, (W / 2, cy + 130), "VON VORN", 70, WH)
@@ -337,11 +342,12 @@ def render_frame(srcs, fi):
         if beat_in_shot >= 1:
             text(d, (W / 2, cap_y), "SCHREIB'S IN DIE KOMMENTARE", 64, WH)
 
-    d.rectangle([0, H - 12, int(W * t / DUR), H], fill=YEL)
+    if SHOW_TEXT:
+        d.rectangle([0, H - 12, int(W * t / DUR), H], fill=YEL)
     return np.asarray(img)
 
 
-# ---------------------------------------------------------------- Musik (selbst erzeugt)
+# ---------------------------------------------------------------- Musik (selbst erzeugt, aggressiver Phonk)
 
 def bq(x, kind, f, order=2):
     return sosfilt(butter(order, f, kind, fs=SR, output="sos"), x)
@@ -362,47 +368,64 @@ def put(buf, sig, t0, g=1.0):
     buf[i:j] += sig[: j - i] * g
 
 
+def saw(f, t):
+    ph = np.cumsum(np.broadcast_to(f, t.shape)) / SR
+    return 2 * (ph % 1.0) - 1
+
+
 def kick():
-    t = env(0.4)
-    f = 48 + 140 * np.exp(-t * 35)
-    s = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 8)
-    s[:100] += rng.normal(0, 0.5, 100) * np.linspace(1, 0, 100)
-    return np.tanh(2.5 * s)
+    t = env(0.42)
+    f = 42 + 190 * np.exp(-t * 30)
+    s = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 6.5)
+    s[:160] += rng.normal(0, 0.8, 160) * np.linspace(1, 0, 160)
+    return np.clip(np.tanh(4.0 * s) * 1.2, -1, 1)
 
 
-def clap():
-    t = env(0.3)
-    n = bq(rng.normal(0, 1, len(t)), "band", [900, 5000])
-    e = np.exp(-t * 18)
-    for off in (0.0, 0.011, 0.022):
-        e += 0.6 * np.exp(-np.clip(t - off, 0, None) * 120) * (t >= off)
-    return n * e * 0.6
+def snare():
+    t = env(0.32)
+    n = bq(rng.normal(0, 1, len(t)), "band", [700, 7000]) * np.exp(-t * 14)
+    body = np.sin(2 * np.pi * 180 * t) * np.exp(-t * 25)
+    return np.tanh(2.5 * (n * 0.9 + body * 0.6)) * 0.7
 
 
-def hat(L=0.045, g=0.35):
+def hat(L=0.04, g=0.3):
     t = env(L)
-    return bq(rng.normal(0, 1, len(t)), "high", 7500) * np.exp(-t * 80) * g
+    return np.tanh(3 * bq(rng.normal(0, 1, len(t)), "high", 6500)) * np.exp(-t * 70) * g
 
 
-def cowbell(f, L=0.28):
+def reese(f, L):
     t = env(L)
-    s = np.sign(np.sin(2 * np.pi * f * t)) + np.sign(np.sin(2 * np.pi * f * 1.48 * t))
-    s = bq(s, "band", [500, 4000])
-    return s * np.exp(-t * 11) * 0.35
+    s = saw(f, t) + saw(f * 1.013, t) + 0.6 * saw(f * 2 * 0.994, t)
+    s = bq(s, "low", 650)
+    return np.tanh(3.2 * s) * np.minimum(1, t * 400) * np.minimum(1, (L - t) * 200) * 0.5
 
 
-def b808(f, L):
+def stab(freqs, L=0.16):
     t = env(L)
-    fr = f * (1 + 0.6 * np.exp(-t * 40))
-    s = np.sin(2 * np.pi * np.cumsum(fr) / SR)
-    s = np.tanh(3.5 * s) * np.exp(-t * 1.2) * np.minimum(1, t * 300)
-    return s * 0.55
+    s = sum(saw(f, t) + saw(f * 1.008, t) for f in freqs)
+    s = bq(s, "band", [250, 3200])
+    return np.tanh(2.8 * s) * np.exp(-t * 14) * 0.32
 
 
-def boom(L=1.6):
+def lead(f, L):
     t = env(L)
-    f = 30 + 40 * np.exp(-t * 3)
-    return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 2)
+    s = saw(f, t) + saw(f * 1.005, t) + 0.5 * np.sign(np.sin(2 * np.pi * f * 0.5 * t))
+    s = bq(s, "band", [300, 4500])
+    return np.tanh(3 * s) * np.exp(-t * 4) * np.minimum(1, t * 300) * 0.22
+
+
+def boom(L=1.8):
+    t = env(L)
+    f = 28 + 55 * np.exp(-t * 4)
+    return np.tanh(2.5 * np.sin(2 * np.pi * np.cumsum(f) / SR)) * np.exp(-t * 1.8)
+
+
+def metal(L=1.2):
+    t = env(L)
+    s = sum(np.sin(2 * np.pi * f * t) * np.exp(-t * d) for f, d in
+            ((231, 3), (387, 4), (563, 5), (897, 6), (1411, 8), (2240, 10)))
+    s += bq(rng.normal(0, 1, len(t)), "high", 3000) * np.exp(-t * 6) * 0.8
+    return np.tanh(1.5 * s) * 0.45
 
 
 def crash(L=1.8):
@@ -419,102 +442,123 @@ def whoosh(L=0.35):
     return (lo * (1 - x) + hi * x) * np.sin(np.pi * x) ** 2 * 0.5
 
 
-def beep(f=880, L=0.25):
-    t = env(L)
-    return np.sin(2 * np.pi * f * t) * np.minimum(1, (L - t) * 60) * 0.35
-
-
 def make_music(path):
     N = int((DUR + 0.2) * SR)
     drums = np.zeros(N)
-    music = np.zeros(N)
+    bass = np.zeros(N)
+    syn = np.zeros(N)
     fx = np.zeros(N)
     s16 = B / 4
-    mel = {0: 554.4, 3: 554.4, 6: 493.9, 8: 440.0, 11: 440.0, 14: 370.0,
-           16: 554.4, 19: 554.4, 22: 659.3, 24: 554.4, 27: 493.9, 30: 440.0}
-    roots = [46.25, 46.25, 55.0, 41.2]
+    # F#-Moll: F#m F#m D E (je Takt)
+    roots = [46.25, 46.25, 36.71, 41.20]
+    chords = [(185.0, 220.0, 277.2), (185.0, 220.0, 277.2), (146.8, 185.0, 220.0), (164.8, 207.7, 246.9)]
+    stab_pos = (0, 3, 6, 10, 12, 14)
+    kick_pos = (0, 6, 8, 11)
+    lead_line = [554.4, 554.4, 523.3, 554.4, 659.3, 554.4, 493.9, 440.0]
 
-    def full(beat_from, beat_to, intensity=1.0):
-        for b in range(beat_from, beat_to):
-            bar_pos = b % 4
+    def full(b0, b1, with_lead=False):
+        for b in range(b0, b1):
+            bar = (b // 4) % 4
+            bp = b % 4
             t0 = b * B
             for k in range(4):
-                pos16 = bar_pos * 4 + k
+                p16 = bp * 4 + k
                 tt = t0 + k * s16
-                if pos16 in (0, 6, 8):
-                    put(drums, kick(), tt, 0.9)
-                if pos16 in (4, 12):
-                    put(drums, clap(), tt, 0.8)
-                if k % 2 == 0 or (b % 8 == 7):
-                    put(drums, hat(), tt, 0.9 if k % 2 == 0 else 0.6)
-                m = ((b % 8) * 4 + k)
-                if m in mel:
-                    put(music, cowbell(mel[m]), tt, intensity)
-            if bar_pos == 0:
-                put(music, b808(roots[(b // 4) % 4], B * 2.5), t0, 1.0)
-            if bar_pos == 2:
-                put(music, b808(roots[(b // 4) % 4], B * 1.4), t0 + s16 * 2, 0.8)
+                if p16 in kick_pos:
+                    put(drums, kick(), tt, 0.95)
+                if p16 in (4, 12):
+                    put(drums, snare(), tt, 0.85)
+                put(drums, hat(g=0.34 if k % 2 == 0 else 0.2), tt)
+                if b % 8 == 7 and bp == 3:
+                    put(drums, hat(0.03, 0.25), tt + s16 / 2)
+                if p16 in stab_pos:
+                    put(syn, stab(chords[bar]), tt, 1.0)
+            put(bass, reese(roots[bar], B * 0.95), t0, 1.0)
+            if with_lead:
+                put(syn, lead(lead_line[(b * 2) % 8], B / 2), t0, 1.0)
+                put(syn, lead(lead_line[(b * 2 + 1) % 8], B / 2), t0 + B / 2, 1.0)
 
     # Cold Open laut
     full(0, 3)
-    # Rewind: Band rueckwaerts
+    # Rewind
     t = env(B)
-    fr = 900 * (1 - t / B) + 150
-    rew = np.sin(2 * np.pi * np.cumsum(fr) / SR) * 0.25 + bq(rng.normal(0, 1, len(t)), "band", [800, 4000]) * 0.3
+    fr = 1100 * (1 - t / B) + 120
+    rew = np.tanh(2 * saw(fr, t)) * 0.2 + bq(rng.normal(0, 1, len(t)), "band", [600, 4000]) * 0.3
     put(fx, rew * np.linspace(1, 0.2, len(t)), 3 * B)
-    # Intro gefiltert (Beat 4-12) + Startampel (12-16)
+    # Dunkles Intro (Beat 4-12): Drone + Herzschlag-Kicks + gefilterte Stabs
+    i0, i1 = int(4 * B * SR), int(16 * B * SR)
+    tt = np.arange(i1 - i0) / SR
+    drone = (saw(46.25, tt) + saw(46.7, tt) + 0.5 * saw(92.5, tt))
+    drone = np.tanh(2 * bq(drone, "low", 260)) * 0.12 * np.minimum(1, tt / 1.5)
+    bass[i0:i1] += drone
     intro = np.zeros(N)
     for b in range(4, 16):
+        if b % 2 == 0:
+            put(intro, kick(), b * B, 0.7)
+            put(intro, kick(), b * B + 0.17, 0.4)
         for k in range(4):
-            m = ((b % 8) * 4 + k)
-            if m in mel:
-                put(intro, cowbell(mel[m]), b * B + k * s16, 1.0)
-        if b % 4 == 0:
-            put(intro, b808(roots[(b // 4) % 4], B * 3) * 0.6, b * B)
-    i0, i1 = int(4 * B * SR), int(16 * B * SR)
-    seg = bq(intro[i0:i1], "low", 900)
-    seg *= np.linspace(0.6, 1.0, len(seg))
-    music[i0:i1] += seg
+            if (b % 4 * 4 + k) in stab_pos:
+                put(intro, stab(chords[(b // 4) % 4]), b * B + k * s16, 1.0)
+    intro[i0:i1] = bq(intro[i0:i1], "low", 800)
+    syn += intro * 0.45
+    # Startampel (12-16): Snare-Wirbel + harte Treffer pro Licht
     for b in (12, 13, 14, 15):
-        put(fx, beep(660), b * B, 1.0)
+        put(fx, metal(0.5), b * B, 0.7)
+        put(fx, boom(0.4), b * B, 0.6)
+    for k in range(16):
+        tt0 = 12 * B + k * (B / 2 if k < 8 else B / 4)
+        if tt0 < 16 * B:
+            put(drums, snare(), tt0, 0.25 + 0.04 * k)
     rs = np.arange(int(12 * B * SR), int(16 * B * SR))
     x = (rs - rs[0]) / len(rs)
-    fx[rs] += bq(rng.normal(0, 1, len(rs)), "high", 1500) * x ** 2 * 0.25
+    fx[rs] += bq(rng.normal(0, 1, len(rs)), "high", 1500) * x ** 2 * 0.3
     # DROP 1
     put(fx, boom(), 16 * B, 1.0)
+    put(fx, metal(), 16 * B, 1.0)
     put(fx, crash(), 16 * B, 1.0)
-    put(fx, beep(1320, 0.5), 16 * B, 0.8)
     full(16, 44)
     # Breakdown 44-52
+    j0, j1 = int(44 * B * SR), int(52 * B * SR)
+    tt = np.arange(j1 - j0) / SR
+    dr = np.tanh(2.5 * bq(saw(46.25, tt) + saw(46.9, tt), "low", 220)) * 0.18
+    bass[j0:j1] += dr
     bd = np.zeros(N)
     for b in range(44, 52):
         if b % 2 == 0:
-            put(bd, kick(), b * B, 0.6)
-            put(bd, kick(), b * B + 0.18, 0.35)
-        for k in range(4):
-            m = ((b % 8) * 4 + k)
-            if m in mel:
-                put(bd, cowbell(mel[m] / 2), b * B + k * s16, 1.0)
-    put(bd, b808(46.25, 8 * B) * 0.7, 44 * B)
-    j0, j1 = int(44 * B * SR), int(52 * B * SR)
-    bd[j0:j1] = bq(bd[j0:j1], "low", 700)
-    music += bd
+            put(bd, kick(), b * B, 0.7)
+            put(bd, kick(), b * B + 0.17, 0.4)
+        put(bd, stab(chords[0], 0.4), b * B, 0.8)
+    bd[j0:j1] = bq(bd[j0:j1], "low", 600)
+    syn += bd * 0.5
     rs = np.arange(int(48 * B * SR), int(51.5 * B * SR))
     x = (rs - rs[0]) / len(rs)
-    fx[rs] += bq(rng.normal(0, 1, len(rs)), "high", 1200) * x ** 2.5 * 0.35
-    fsw = 200 * (10 ** x)
-    fx[rs] += np.sin(2 * np.pi * np.cumsum(fsw) / SR) * x ** 2 * 0.08
-    # DROP 2
+    fx[rs] += bq(rng.normal(0, 1, len(rs)), "high", 1200) * x ** 2.5 * 0.4
+    fx[rs] += np.tanh(2 * saw(80 * (12 ** x), x)) * x ** 2 * 0.06
+    for k in range(8):
+        put(drums, snare(), 50 * B + k * B / 4, 0.3 + 0.06 * k)
+    # DROP 2 mit Lead
     put(fx, boom(), 52 * B, 1.1)
+    put(fx, metal(), 52 * B, 1.1)
     put(fx, crash(), 52 * B, 1.0)
-    full(52, 80)
-    # Freeze: Tape-Stop + Boom
-    put(fx, boom(2.0), 80 * B, 1.0)
+    full(52, 80, with_lead=True)
+    # Ende
+    put(fx, boom(2.2), 80 * B, 1.0)
+    put(fx, metal(1.8), 80 * B, 0.9)
     put(fx, crash(2.0), 80 * B, 0.8)
-    t = env(0.08)
-    put(fx, bq(rng.normal(0, 1, len(t)), "high", 2000) * np.exp(-t * 60) * 0.6, 80 * B)
 
-    mix = drums * 0.85 + music * 0.8
+    # Pumpen: Bass duckt unter der Kick
+    pump = np.ones(N)
+    for b in range(16, 80):
+        if 44 <= b < 52:
+            continue
+        for k in kick_pos:
+            if b % 4 * 4 <= k < b % 4 * 4 + 4:
+                i = int((b * B + (k - b % 4 * 4) * s16) * SR)
+                L = int(0.18 * SR)
+                if i + L < N:
+                    pump[i:i + L] = np.minimum(pump[i:i + L], 0.25 + 0.75 * np.linspace(0, 1, L) ** 0.7)
+    mix = drums * 0.9 + bass * pump * 0.85 + syn * 0.8
+
     k0, k1 = int(78 * B * SR), int(80 * B * SR)
     seglen = k1 - k0
     v = (1 - np.linspace(0, 1, seglen)) ** 1.3
@@ -523,14 +567,13 @@ def make_music(path):
     mix[k1:] = 0
     mix += fx
 
-    # Whoosh auf jeden Whip-Uebergang
     for b0, sh in TIMELINE:
         if sh[4].get("whip"):
             put(mix, whoosh(), b0 * B - 0.2, 0.7)
     mix[int(51.5 * B * SR):int(52 * B * SR)] *= 0.05
 
     mix = bq(mix, "high", 28)
-    mix = np.tanh(mix * 1.3)
+    mix = np.tanh(mix * 1.6)
     mix = mix / np.max(np.abs(mix)) * 0.9
     fade = np.ones(N)
     fl = int(1.2 * SR)
