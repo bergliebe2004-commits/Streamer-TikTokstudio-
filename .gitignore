@@ -3,3 +3,4 @@ edits/kart/work/
 edits/kart/*.mp4
 edits/kart/*.mov
 edits/kart/*.wav
+__pycache__/
