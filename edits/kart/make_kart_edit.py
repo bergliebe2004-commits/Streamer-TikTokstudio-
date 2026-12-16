@@ -109,6 +109,32 @@ VIG = (1.0 - 0.5 * np.clip(((_xx - W / 2) / (W / 2)) ** 2 * 0.5 + ((_yy - H / 2)
 VIG = VIG[..., None].astype(np.float32)
 
 
+_grng = np.random.default_rng(21)
+GRAIN = [_grng.normal(0, 3.2, (H, W, 1)).astype(np.float32) for _ in range(8)]
+
+
+def _glow(lum_img, factor, radius):
+    sm = lum_img.resize((W // factor, H // factor), Image.BILINEAR).filter(ImageFilter.GaussianBlur(radius))
+    return np.asarray(sm.resize((W, H), Image.BILINEAR)).astype(np.float32)
+
+
+def cinema(a):
+    """Kino-Look: Bloom auf Lichtern, filmische S-Kurve, Teal/Orange, leicht angehobene Schwarzwerte."""
+    x = np.clip(a, 0, 255) / 255.0
+    L = x.mean(axis=2, keepdims=True)
+    hi = np.clip((L - 0.62) / 0.38, 0, 1) ** 1.5 * x
+    hi_img = Image.fromarray((hi * 255).astype(np.uint8))
+    bloom = _glow(hi_img, 6, 5) * 0.7 + _glow(hi_img, 16, 6) * 0.55
+    x = x + bloom / 255.0
+    x = np.clip(x, 0, 1)
+    x = x * 0.6 + (x * x * (3 - 2 * x)) * 0.4
+    L = x.mean(axis=2, keepdims=True)
+    sh, hl = (1 - L) ** 2, L ** 2
+    x = x + sh * np.array([-0.035, 0.012, 0.05], np.float32) + hl * np.array([0.05, 0.018, -0.04], np.float32)
+    x = x * 0.965 + 0.018
+    return np.clip(x, 0, 1) * 255.0
+
+
 def compose(src, zoom=1.0, grade=None, dy=0):
     im = Image.fromarray(src)
     w, h = im.size
@@ -122,7 +148,8 @@ def compose(src, zoom=1.0, grade=None, dy=0):
 
     fw = int(W * (1.6 if w / h > 1.5 else 1.32) * zoom)
     fh = int(h * fw / w)
-    fg = im.resize((fw, fh), Image.BICUBIC).filter(ImageFilter.UnsharpMask(2, 70, 2))
+    sharp = ImageFilter.UnsharpMask(1.4, 45, 2) if w >= 1200 else ImageFilter.UnsharpMask(2, 70, 2)
+    fg = im.resize((fw, fh), Image.LANCZOS).filter(sharp)
     x0 = (fw - W) // 2
     fg = fg.crop((x0, 0, x0 + W, fh))
     max_h = int(H * 0.62) if h < w else int(H * 0.60)
@@ -138,8 +165,9 @@ def compose(src, zoom=1.0, grade=None, dy=0):
     a = canvas
     a = (a - 128) * 1.12 + 128
     g = a.mean(axis=2, keepdims=True)
-    a = g + (a - g) * 1.25
-    a[..., 2] *= 1.04
+    a = g + (a - g) * 1.15
+    a = cinema(a)
+    g = a.mean(axis=2, keepdims=True)
     if grade == "dim":
         a = g + (a - g) * 0.6
         a *= 0.85
@@ -237,7 +265,11 @@ class Sources:
             if opt.get("freeze"):
                 s, e = e - 0.2, e
             self.cache = {k: v for k, v in self.cache.items() if abs(k - idx) <= 1}
-            self.cache[idx] = read_frames(self.paths[src], s, e, self.crop[src])
+            upf = HERE / "work" / "up" / f"shot{idx:02d}.mp4"
+            if upf.exists():
+                self.cache[idx] = read_frames(str(upf), 0, 999, None)
+            else:
+                self.cache[idx] = read_frames(self.paths[src], s, e, self.crop[src])
         return self.cache[idx]
 
 
@@ -285,6 +317,7 @@ def render_frame(srcs, fi):
 
     a = chroma(a, ca)
     a *= VIG
+    a += GRAIN[fi % len(GRAIN)]
     fl = opt.get("flash", 0) * math.exp(-lt * 12) if opt.get("flash") else 0
     if opt.get("freeze") and lt < 0.2:
         fl = max(fl, 1 - lt / 0.2)
@@ -604,7 +637,7 @@ def main():
     tmp = out.with_name(out.stem + "_raw.mp4")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
            "-r", str(FPS), "-i", "-", "-i", str(wav), "-map", "0:v", "-map", "1:a",
-           "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-maxrate", "12M", "-bufsize", "24M",
+           "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-maxrate", "20M", "-bufsize", "40M",
            "-profile:v", "high", "-pix_fmt", "yuv420p",
            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
            "-shortest", "-movflags", "+faststart", str(out)]
