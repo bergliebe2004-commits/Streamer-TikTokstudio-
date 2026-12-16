@@ -29,7 +29,8 @@ HERE = Path(__file__).resolve().parent
 FONTS = HERE.parent.parent / "assets" / "fonts"
 W, H, FPS, DUR = 1920, 1080, 30, 20.0
 SR = 44100
-SIGNATURE = "M  ·  EDIT 001"
+SIGNATURE = "DVNCLIPS100"
+LOGO = HERE.parent.parent / "assets" / "brand" / "logo.png"
 
 LB = (0, 160, 226)    # M hellblau
 DB = (40, 52, 140)    # M dunkelblau
@@ -420,10 +421,18 @@ def frame(t):
         d = ImageDraw.Draw(img)
         a = max(0.0, min(1.0, (t - 17.3) / 0.5)) * max(0.0, min(1.0, (20.0 - t) / 0.6))
         col = tuple(int(c * a) for c in WH)
-        text_c(d, (W / 2, H / 2), SIGNATURE, 40, col, "m")
+        logo = Image.open(LOGO).convert("RGBA")
+        lh = 520
+        logo = logo.resize((int(logo.width * lh / logo.height), lh), Image.LANCZOS)
+        la = np.asarray(logo).astype(np.float32)
+        la[..., 3] *= a
+        img.paste(Image.fromarray(la.astype(np.uint8), "RGBA"), (int(W / 2 - logo.width / 2), int(H / 2 - 360)),
+                  Image.fromarray(la[..., 3].astype(np.uint8)))
+        d = ImageDraw.Draw(img)
+        text_c(d, (W / 2, H / 2 + 250), SIGNATURE, 90, col, "a")
         for i, c in enumerate([LB, DB, RD]):
             cc = tuple(int(x * a) for x in c)
-            d.rectangle([W / 2 - 75 + i * 52, H / 2 + 45, W / 2 - 35 + i * 52, H / 2 + 50], fill=cc)
+            d.rectangle([W / 2 - 75 + i * 52, H / 2 + 320, W / 2 - 35 + i * 52, H / 2 + 326], fill=cc)
 
     a = np.asarray(img).astype(np.float32)
     if post and post[0] == "glitch":

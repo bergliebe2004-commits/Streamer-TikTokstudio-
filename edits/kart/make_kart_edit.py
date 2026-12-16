@@ -75,6 +75,30 @@ def F(size):
 SHOW_TEXT = False  # Wunsch: keine Texte, nur der Edit
 
 
+BRAND = "DVNCLIPS100"
+LOGO = HERE.parent.parent / "assets" / "brand" / "logo.png"
+_logo = None
+
+
+def brand_card(img, a):
+    """Abspann: Bild abdunkeln, Logo + Name einblenden."""
+    global _logo
+    if _logo is None:
+        lg = Image.open(LOGO).convert("RGBA")
+        lh = 620
+        _logo = lg.resize((int(lg.width * lh / lg.height), lh), Image.LANCZOS)
+    arr = np.asarray(img).astype(np.float32) * (1 - 0.85 * a)
+    img = Image.fromarray(arr.astype(np.uint8))
+    la = np.asarray(_logo).astype(np.float32).copy()
+    la[..., 3] *= a
+    img.paste(Image.fromarray(la[..., :3].astype(np.uint8)), (W // 2 - _logo.width // 2, 560),
+              Image.fromarray(la[..., 3].astype(np.uint8)))
+    d = ImageDraw.Draw(img)
+    c = int(255 * a)
+    d.text((W / 2, 1290), BRAND, font=F(120), fill=(c, c, c), anchor="mm")
+    return img
+
+
 def text(d, xy, s, size, fill, stroke=None, anchor="mm"):
     if not SHOW_TEXT:
         return
@@ -374,6 +398,10 @@ def render_frame(srcs, fi):
         text(d, (W / 2, top_y + 110), "GEWINNT?", 140 * sc, YEL)
         if beat_in_shot >= 1:
             text(d, (W / 2, cap_y), "SCHREIB'S IN DIE KOMMENTARE", 64, WH)
+        if BRAND and beat_in_shot >= 1:
+            a2 = min(1.0, (beat_in_shot - 1) / 0.6)
+            img = brand_card(img, a2)
+            d = ImageDraw.Draw(img)
 
     if SHOW_TEXT:
         d.rectangle([0, H - 12, int(W * t / DUR), H], fill=YEL)
