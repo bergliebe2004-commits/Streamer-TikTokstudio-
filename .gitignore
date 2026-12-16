@@ -1,0 +1,5 @@
+# Private Clips und Renderings nicht ins oeffentliche Repo
+edits/kart/work/
+edits/kart/*.mp4
+edits/kart/*.mov
+edits/kart/*.wav
